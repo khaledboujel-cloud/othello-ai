@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "othello-ai"
-version = "0.1.0"
-description = "A bitboard Othello engine with a search-based AI player"
+version = "0.2.0"
+description = "A bitboard Othello engine in Rust with a Python laboratory and match runner"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Khaled Boujel" }]
-keywords = ["othello", "reversi", "game-ai", "bitboard", "alpha-beta"]
+keywords = ["othello", "reversi", "game-ai", "bitboard", "alpha-beta", "rust"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -20,8 +20,14 @@ classifiers = [
 [project.optional-dependencies]
 dev = ["pytest>=8.3", "ruff>=0.7"]
 
+[project.scripts]
+othello-play = "othello.cli:play_main"
+othello-arena = "othello.cli:arena_main"
+othello-book = "othello.bookgen:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["othello*"]
 
 [tool.setuptools.package-data]
 othello = ["py.typed"]
