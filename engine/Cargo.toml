@@ -1,0 +1,20 @@
+[package]
+name = "othello-engine"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Bitboard Othello engine: alpha-beta search, transposition table and exact endgame solver"
+license = "MIT"
+publish = false
+
+[lib]
+name = "othello_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "othello-engine"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
