@@ -27,6 +27,23 @@ InputFn = Callable[[str], str]
 OutputFn = Callable[[str], None]
 
 
+def enable_utf8_output() -> None:
+    """Let the console print the board glyphs on legacy code pages.
+
+    Windows still defaults some consoles to cp1252, where the disc characters do
+    not exist. Reconfiguring the stream is enough to keep the board readable.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            # A redirected or already closed stream is not worth failing over.
+            continue
+
+
 def render_board(board: Board, *, show_moves: bool = True) -> str:
     """Draw the board with rank 8 at the top and legal moves marked."""
     legal = {square_name(move) for move in board.moves} if show_moves else set()
@@ -137,6 +154,7 @@ def _ask_human(board: Board, input_fn: InputFn, output_fn: OutputFn) -> int | No
 
 
 def play_main(argv: list[str] | None = None) -> int:
+    enable_utf8_output()
     parser = argparse.ArgumentParser(description="Play Othello against the engine.")
     parser.add_argument("--engine", type=Path, default=None)
     parser.add_argument("--book", type=Path, default=None)
@@ -155,6 +173,7 @@ def play_main(argv: list[str] | None = None) -> int:
 
 
 def arena_main(argv: list[str] | None = None) -> int:
+    enable_utf8_output()
     parser = argparse.ArgumentParser(description="Colour-balanced match between two engine builds.")
     parser.add_argument(
         "--engine-a", type=Path, default=None, help="defaults to the repository build"
