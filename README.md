@@ -1,137 +1,268 @@
 # othello-ai
 
-A bitboard Othello (Reversi) engine and AI player in pure Python.
+A bitboard Othello (Reversi, 8x8) engine written in Rust, with a Python
+laboratory for matches, opening books and human play.
 
-The project is built the way a game engine should be: the rules live in a small,
-heavily tested core, and everything above it (search, evaluation, interfaces) is
-built on top of that core. Correctness comes first, speed second, and every
-optimisation has to survive the same test suite.
+The engine is built the way a game engine should be: a small, heavily tested
+rules core; a search that is measured rather than tuned by feel; and every
+optimisation kept only when it survives a match. Correctness comes first, speed
+second.
 
 ## Status
 
-| Component                      | State       |
-| ------------------------------ | ----------- |
-| Board representation (bitboard) | done        |
-| Move generation and captures    | done        |
-| Pass and end-of-game handling   | done        |
-| Alpha-beta search               | in progress |
-| Piece-square evaluation         | planned     |
-| Iterative deepening + time budget | planned   |
-| Interactive CLI                 | planned     |
+| Component | State |
+| --- | --- |
+| Bitboard positions, move generation, captures, passes | done |
+| Perft validation against the published Othello table (depth 1-9) | done |
+| Iterative deepening, negamax, alpha-beta / PVS | done |
+| Transposition table with Zobrist hashing | done |
+| Move ordering: TT move, corners, mobility, killers, history | done |
+| Late move reductions | done |
+| Exact endgame solver, budget-aware | done |
+| Handcrafted evaluation: mobility, corners, edges, stability, frontier, table | done |
+| Opening book (loader and self-play generator) | done |
+| Text protocol and Python client | done |
+| Match runner with Elo and confidence interval | done |
+| Pattern evaluation trained by logistic regression | in progress |
+| Multi-ProbCut, aspiration windows | planned |
+| WTHOR import, Edax matches, NNUE | planned |
 
-The rules engine is complete and validated (see [Testing](#testing)). The search
-and the interfaces are the next increments.
-
-## Requirements
-
-- Python 3.11 or newer (3.14 is what the project is developed on)
-
-## Installation
-
-```bash
-git clone git@github.com:khaledboujel-cloud/othello-ai.git
-cd othello-ai
-python -m venv .venv
-source .venv/bin/activate        # Linux and macOS
-.venv\Scripts\activate           # Windows
-pip install -e ".[dev]"
-```
-
-## Quick start
-
-```python
-from othello.board import Board, square, square_name
-
-board = Board()
-print(board.render())
-print([square_name(move) for move in board.moves])  # ['d3', 'c4', 'f5', 'e6']
-
-board = board.play(square("c4"))
-print(board.score)  # (4, 1): c4 captures d4
-print(board.turn)   # -1, white to move
-```
-
-```
-  a b c d e f g h
-8 . . . . . . . .
-7 . . . . . . . .
-6 . . . . . . . .
-5 . . . B W . . .
-4 . . . W B . . .
-3 . . . . . . . .
-2 . . . . . . . .
-1 . . . . . . . .
-```
-
-### Coordinates and conventions
-
-- Squares are indexed `row * 8 + col` on a single 64-bit integer, with bit 0 at
-  a1 and bit 63 at h8.
-- Each player owns one integer (`Board.black`, `Board.white`), so the rules are
-  shifts and masks rather than nested loops.
-- `Board` is immutable: `play()` returns the resulting position instead of
-  mutating the current one. That makes the object safe to share with a search
-  and impossible to corrupt by accident.
-- Illegal moves raise `IllegalMoveError` rather than being silently ignored.
+The engine plays complete games, solves small endgames exactly, and beats the
+bundled baselines 24-0. A serious Edax comparison is a later milestone: this
+repository does not claim to be at that level yet.
 
 ## Architecture
 
 ```
-src/othello/
-├── board.py   # position, legal moves, captures, pass, end of game
-└── __init__.py
-tests/
-├── oracle.py       # naive list-based rules, used as an independent oracle
-└── test_board.py   # rule tests, oracle cross-check, perft
+engine/                    Rust crate: the engine
+├── src/bitboard.rs        position, move generation, captures, perft
+├── src/search.rs          PVS, iterative deepening, LMR, endgame solver
+├── src/eval.rs            handcrafted evaluation and tunable weights
+├── src/tt.rs              transposition table
+├── src/zobrist.rs         deterministic hashing
+├── src/book.rs            opening book loader
+├── src/protocol.rs        line-based text protocol
+└── tests/rules.rs         published perft values and naive-oracle cross-check
+
+src/othello/               Python laboratory
+├── board.py               independent reference implementation of the rules
+├── engine.py              client for the engine process
+├── arena.py               matches, Elo, confidence intervals
+├── baselines.py           random and greedy reference players
+├── bookgen.py             self-play opening book generator
+└── cli.py                 terminal interface
+
+tests/                     Python tests, including protocol integration
+scripts/evaluate.py        engine-versus-baseline benchmark, writes JSON
+docs/protocol.md           full protocol reference
+data/book.txt              40-game opening book generated by the project
+benchmarks/                machine-readable match results
 ```
 
-`board.py` has no dependency on search, evaluation or I/O. The oracle in
-`tests/oracle.py` reimplements the rules from scratch with a different data
-structure and a different algorithm, so a mistake would have to be duplicated in
-both implementations to go unnoticed.
+The two halves are connected by a process, not by bindings: Python starts
+`othello-engine` and speaks the protocol over stdin/stdout. The pure-Python
+rules in `othello/board.py` are a second, independent implementation. It is used
+as a legality oracle, so a desynchronised engine is reported instead of
+silently corrupting a game.
 
-## Testing
+## Build and install
+
+Requirements: Rust 1.75 or newer, Python 3.11 or newer.
 
 ```bash
-pytest                 # rules, oracle cross-check, perft
-ruff check .           # lint
-ruff format --check .  # formatting
+# engine (single command, no external crates)
+cargo build --release
+
+# Python tooling
+python -m venv .venv
+source .venv/bin/activate         # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
 ```
 
-The suite combines three layers:
+The Python client finds `target/release/othello-engine` automatically, or uses
+`OTHELLO_ENGINE=/path/to/binary`.
 
-1. **Unit tests** for the rules: initial position, opening moves, captures,
-   rejected illegal moves, passes, full board, draw detection, notation
-   round-trip.
-2. **Differential testing** against `tests/oracle.py`: ten seeded random games
-   compared position by position, including the final disc count.
-3. **Perft**: the number of positions reachable after *n* plies must match the
-   published counts for Othello.
+## Usage
 
-| Depth | Positions |
-| ----- | --------- |
-| 1     | 4         |
-| 2     | 12        |
-| 3     | 56        |
-| 4     | 244       |
-| 5     | 1,396     |
-| 6     | 8,200     |
-| 7     | 55,092    |
+### Play in the terminal
 
-Measured on a laptop with Python 3.14: perft(7) runs in about 0.6 s, i.e. roughly
-90,000 positions per second for move generation and move making. That number is
-the budget the search has to work with.
+```bash
+othello-play --time-ms 1000
+```
+
+The board is drawn with ranks and files, legal moves are marked with `*`, and
+the engine prints its score, depth and principal variation after every move.
+Pass `--white` to play second, `--book data/book.txt` to use the opening book,
+or `--depth 10` instead of `--time-ms` for a fixed depth.
+
+### Benchmark the engine
+
+```bash
+./target/release/othello-engine --bench
+```
+
+```
+bench depth nodes nps ms score move
+startpos 8 5700 2850000 2 +0.43 d3
+opening 8 25365 1409166 18 +2.05 d3
+midgame 9 470600 1493968 315 -3.61 f1
+late 14 612073 2478028 247 -8.00 h4
+total 1113738 582 1913639
+```
+
+The positions come from seeded random playouts, so the numbers are reproducible
+without shipping a game database.
+
+### Run a match
+
+```bash
+python scripts/evaluate.py --opponent greedy --openings 12 --time-ms 30 \
+    --json benchmarks/vs-greedy.json
+```
+
+Every opening is played twice with the colours swapped. The report contains the
+score, an Elo estimate and a 95% confidence interval derived from a Wilson
+interval, plus node counts for both sides.
+
+Two engine builds can be compared directly:
+
+```bash
+othello-arena --engine-a target/release/othello-engine \
+              --engine-b target/release/othello-engine --depth 6
+```
+
+### Generate an opening book
+
+```bash
+python -m othello.bookgen --games 40 --plies 10 --time-ms 60 --opening-plies 2
+```
+
+The output is one game per line, which is exactly what the engine's `--book`
+option reads. The committed `data/book.txt` was produced with this command.
+
+## Engine design
+
+**Representation.** A position is two 64-bit boards, one per colour, with the
+side to move implicit in which board is `player`. Move generation uses eight
+directional shifts with edge masks; captures are found by walking the rays and
+requiring a bracketing disc.
+
+**Search.** Iterative deepening with a fixed time or depth budget. At each node:
+transposition table probe, move ordering, principal variation search (a null
+window for every move after the first, re-searched when it beats alpha), late
+move reductions for quiet moves at depth 3 and beyond, and killer/history
+updates on beta cutoffs. Scores are centidiscs, so `+2.05` means two discs
+ahead.
+
+**Evaluation.** Mobility, potential mobility, corners, edge stability (a sound
+lower bound: corner-anchored edge runs only), frontier discs, a static square
+table, and disc difference weighted by the number of empty squares. Every term
+is zero-sum, which is required by negamax's sign convention; parity is handled
+exactly by the solver instead of as a tempo bonus.
+
+**Endgame.** When the empty count is small enough, the requested depth is raised
+to the number of empty squares, which makes the tree finite, and reductions are
+disabled. The result is the exact minimax value. Under a time limit the solver
+window is narrowed by a calibrated cost model, so a 50 ms move never starts a
+20-empty solve it cannot finish.
+
+**Opening book.** Text lines replayed from the start position. Repeated moves in
+the same position accumulate weight, and selection is weighted random with a
+fixed seed, so book choices are reproducible.
+
+## Correctness
+
+The Rust suite has 47 tests and the Python suite 82. The important ones:
+
+- **Perft.** Node counts from the start position match the published Othello
+  table up to depth 9. The pass convention is explicit: a pass costs one ply in
+  perft, while the search does not consume depth on a pass.
+
+  | Depth | Nodes |
+  | --- | --- |
+  | 1 | 4 |
+  | 2 | 12 |
+  | 3 | 56 |
+  | 4 | 244 |
+  | 5 | 1,396 |
+  | 6 | 8,200 |
+  | 7 | 55,092 |
+  | 8 | 390,216 |
+  | 9 | 3,005,288 |
+
+- **Differential rules testing.** A naive array-based implementation, written
+  independently in both test suites, agrees with the bitboards on legal moves
+  and captured discs across hundreds of positions from seeded random games. The
+  Python reference also checks final disc counts.
+- **Solver against brute force.** On random positions with at most six empty
+  squares, the exact solver returns the same value as an exhaustive minimax
+  search, and the move it chooses reaches that value.
+- **Protocol integration.** The Python tests start the real binary, play moves,
+  ask for perft counts, evaluate positions, and check that illegal moves and
+  illegal passes are rejected.
+- **Property checks.** Evaluation is antisymmetric under colour swap; hashing is
+  deterministic and collision-free inside a game; disc counts plus empties
+  always sum to 64.
+
+```bash
+cargo test --release            # 47 tests
+cargo clippy --all-targets -- -D warnings
+pytest                          # 82 tests
+ruff check . && ruff format --check .
+```
+
+## Measured performance
+
+Machine: Intel Core i7-13700H, Windows 11, single thread, `--release`.
+
+| Position | Depth | Nodes | Time | Speed |
+| --- | --- | --- | --- | --- |
+| start | 8 | 5,700 | 2 ms | 2.9 Mnps |
+| opening (12 plies) | 8 | 25,365 | 18 ms | 1.4 Mnps |
+| midgame (28 plies) | 9 | 470,600 | 315 ms | 1.5 Mnps |
+| endgame, 14 empties | exact | 612,073 | 247 ms | 2.5 Mnps |
+
+The numbers are from `--bench` on that machine; absolute speed varies with the
+CPU, the relative comparison between versions is what the harness tracks.
+
+## Match results
+
+Both matches: 12 seeded openings, colours swapped, 30 ms per move, 24 games.
+
+| Opponent | Wins | Losses | Draws | Elo (95% CI) |
+| --- | --- | --- | --- | --- |
+| random | 24 | 0 | 0 | +∞ (+318 .. +∞) |
+| greedy square-value | 24 | 0 | 0 | +∞ (+318 .. +∞) |
+
+A sweep gives an open-ended Elo estimate; the lower bound of the interval is the
+useful number. Raw results are in `benchmarks/vs-random.json` and
+`benchmarks/vs-greedy.json`.
 
 ## Roadmap
 
-- [x] Bitboard position with legal move generation
-- [x] Differential tests against a naive implementation
-- [x] Perft to depth 7
-- [ ] Negamax with alpha-beta pruning
-- [ ] Evaluation: corners, mobility, frontier discs, parity
-- [ ] Iterative deepening with a configurable time budget
-- [ ] CLI to play against the engine
-- [ ] Self-play benchmark and Elo estimate against a random player
+1. **Multi-ProbCut and aspiration windows.** Both are standard next steps for
+   search efficiency and both need the A/B harness that already exists.
+2. **Pattern evaluation.** Encode rows, columns, diagonals, corners and edges as
+   pattern indices, then fit weights by logistic regression on positions labelled
+   by the exact solver. This is the Logistello/Edax approach and the largest
+   expected strength gain.
+3. **Stronger endgame.** Better move ordering and parity aware region splitting
+   to push the exact window from 14 towards 20-24 empty squares at short time
+   controls.
+4. **Opening book from real games.** Import WTHOR, weight moves by results, and
+   keep the generated book as the reproduction path.
+5. **Reference matches.** Edax at fixed depth and fixed time, with the same
+   colour-swapped harness, so the gap is quantified instead of guessed.
+6. **Optional NNUE.** A small network trained by self-play, benchmarked against
+   the pattern evaluation with the same protocol.
+
+## Reproducibility
+
+- Zobrist keys come from a fixed seed.
+- Benchmarks use seeded random playouts.
+- Book generation records its games, ply limit, seed and opening depth in the
+  header.
+- Match results are written as JSON next to the script that produced them.
 
 ## License
 
